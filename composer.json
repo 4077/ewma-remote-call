@@ -2,6 +2,7 @@
     "name": "fed/ewma-remote-call",
     "type": "ewma-module",
     "description": "ewma remote call",
+    "version": "0.3.2",
     "authors": [
         {
             "name": "fed",
