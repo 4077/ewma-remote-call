@@ -1,8 +1,8 @@
 <?php
 
-function remote($connectionString)
+function remote($envName)
 {
-    $remote = \ewma\remoteCall\Remote::getInstance($connectionString);
+    $remote = \ewma\remoteCall\Remote::getInstance($envName);
 
     if ($remote->isConfigured()) {
         return $remote;

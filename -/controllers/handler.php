@@ -2,36 +2,40 @@
 
 class Handler extends \Controller
 {
+    private $log;
+
+    public function __create()
+    {
+        $this->log = \std\log('ewma/remote_call');
+    }
+
     public function handle()
     {
         $requestSvc = $this->app->request;
-        $requestData = $requestSvc->request->get('data') ?: $requestSvc->query->get('data');
-
-        $currentServer = remote($this->_env());
+        $requestXData = $requestSvc->request->get('data') ?: $requestSvc->query->get('data');
 
         $responseErrors = [];
 
-        if (empty($requestData)) {
+        if (empty($requestXData)) {
             $responseErrors[] = 'empty request data';
         } else {
-            if ($currentServer) {
-                $enabled = true; // hardcode
+            if ($config = $this->app->getConfig('remote-call')) {
+                if (ap($config, 'enabled')) {
+                    $requestData = _xj64($requestXData);
 
-                if ($enabled) {
-                    if ($key = $currentServer->getKey()) {
-                        $requestData = _j64($requestData, $key);
+                    $async = $requestData['async'] ?? false;
 
-                        if (!$requestData) {
-                            $responseErrors[] = 'wrong key for env=' . $this->_env();
-                        }
+                    if ($requestData) {
+                        $this->log->row('\231,197; <<< \;\39; ' . $requestData['caller_env'] . ($async ? ' \141;async\;' : ''));
+                        $this->log->json($requestData['call']);
                     } else {
-                        $responseErrors[] = 'not isset key for server with env=' . $this->_env();
+                        $responseErrors[] = 'decrypt error';
                     }
                 } else {
-                    $responseErrors[] = 'server with env=' . $this->_env() . ' disabled';
+                    $responseErrors[] = 'server with env=' . $this->_envName() . ' disabled';
                 }
             } else {
-                $responseErrors[] = 'server for env=' . $this->_env() . ' not configured';
+                $responseErrors[] = 'server for env=' . $this->_envName() . ' not configured';
             }
         }
 
@@ -49,11 +53,6 @@ class Handler extends \Controller
                     $responseContent = $call->perform();
                 }
             }
-
-            $this->log('input: ' . j_($requestData));
-            $this->log('output: ' . j_($responseContent));
-        } else {
-            $this->log('errors: ' . implode('; ', $responseErrors));
         }
 
         $responseData = [
@@ -61,6 +60,11 @@ class Handler extends \Controller
             'content' => $responseContent
         ];
 
-        return j64_($responseData, $currentServer->getKey());
+        $responseXData = xj64_($responseData);
+
+        $this->log->row('\231,197; >>> \;\39; ' . $requestData['caller_env']);
+        $this->log->json($responseData);
+
+        return $responseXData;
     }
 }

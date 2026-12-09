@@ -1,5 +1,10 @@
 <?php namespace ewma\remoteCall;
 
+// todo авторизация
+//
+// в рамках одного приложения текущим юзером, из под супер юзера любым
+// при запросе к другому (когда будет) авторизация, запоминать токен
+
 class Remote
 {
     public static $instances = [];
@@ -7,18 +12,22 @@ class Remote
     /**
      * @return \ewma\remoteCall\Remote
      */
-    public static function getInstance($connectionString)
+    public static function getInstance($envName)
     {
-        if (!isset(static::$instances[$connectionString])) {
-            static::$instances[$connectionString] = new self($connectionString);
+        $envFullName = app()->getEnvFullName($envName);
+
+        if (!isset(static::$instances[$envFullName])) {
+            static::$instances[$envFullName] = new self($envName, $envFullName);
         }
 
-        return static::$instances[$connectionString];
+        return static::$instances[$envFullName];
     }
 
-    private $controller;
+    private $log;
 
-    private $env;
+    private $targetEnvName;
+
+    private $targetEnvFullName;
 
     private $ssl;
 
@@ -30,29 +39,23 @@ class Remote
 
     private $configured;
 
-    public function __construct($connectionString)
+    public function __construct($envName, $envFullName)
     {
-        // todo [app:]env
+        $this->log = \std\log('ewma/remote_call');
 
-        $this->env = \ewma\apps\models\Env::where('app_id', 0)->where('name', $connectionString)->first();
+        if ($config = app()->getEnvConfig($envFullName, 'remote-call')) {
+            $this->targetEnvName = $envName;
+            $this->targetEnvFullName = $envFullName;
 
-        if ($this->env) {
-            $connection = \ewma\remoteCall\models\Connection::where('env_id', $this->env->id)->first();
+            $this->ssl = ap($config, 'ssl');
+            $this->host = ap($config, 'host');
 
-            if ($connection) {
-                $this->ssl = $connection->ssl;
-                $this->host = $connection->host;
-                $this->key = $connection->key;
+            $scheme = $this->ssl ? 'https' : 'http';
 
-                $scheme = $this->ssl ? 'https' : 'http';
+            $this->handlerUrl = $scheme . '://' . path($this->host, 'remote-call') . '/';
 
-                $this->handlerUrl = $scheme . '://' . path($this->host, 'remote-call') . '/';
-
-                $this->configured = true;
-            }
+            $this->configured = true;
         }
-
-        $this->controller = appc('\ewma\remoteCall -');
     }
 
     public function getKey()
@@ -67,13 +70,13 @@ class Remote
 
     public function isCurrent()
     {
-        return $this->env->name === app()->getEnv();
+        return $this->targetEnvFullName === app()->getEnvFullName();
     }
 
     public function async($path, $data = [])
     {
         if ($this->isCurrent()) {
-            return appc()->async($path, $data);
+            appc()->async($path, $data);
         } else {
             return $this->performRemoteCall($path, $data, true);
         }
@@ -91,33 +94,38 @@ class Remote
     private function performRemoteCall($path, $data = [], $async = false)
     {
         $requestData = [
-            'call'  => [$path, $data],
-            'async' => $async
+            'call'       => [$path, $data],
+            'async'      => $async,
+            'caller_env' => app()->getEnvFullName(),
         ];
 
-        if (null !== $this->key) {
-            $requestData = j64_($requestData, $this->key);
-        }
+        $requestXData = xj64_($requestData);
 
-        $currentServer = remote(app()->getEnv());
+        $client = new \GuzzleHttp\Client(['verify' => false]); // не работает с самоподписными
 
-        $client = new \GuzzleHttp\Client(['verify' => $currentServer->ssl]);
-
-        $response = $client->request('POST', $this->handlerUrl, [
+        $response = $client->request('POST', $this->handlerUrl, [ // не резолвит локальные адреса. сделать через нгинкс вместо хостс
             'form_params' => [
-                'data' => $requestData
+                'data' => $requestXData,
             ],
-            'cookies'     => $this->getCookies()
+            'cookies'     => $this->getCookies(),
         ]);
+
+        $this->log->row('\87,30; >>> \;\39; ' . $this->targetEnvFullName . ($async ? ' \141;async\;' : ''));
+        $this->log->json([$path, $data]);
 
         $responseBodyContents = $response->getBody()->getContents();
 
-        $responseOutputs = _j64($responseBodyContents, $this->key);
+        $responseOutputs = _xj64($responseBodyContents);
+
+        $this->log->row('\87,30; <<< \;\39; ' . $this->targetEnvFullName);
+        $this->log->json($responseOutputs);
 
         if (!empty($responseOutputs['errors'])) {
-            $this->controller->log('errors: ' . implode('; ', $responseOutputs['errors']));
+            $this->log->row('\196,255; errors \; ' . implode('; ', $responseOutputs['errors']));
         } else {
-            return $responseOutputs['content'];
+            $responseContent = $responseOutputs['content'];
+
+            return $responseContent;
         }
     }
 
@@ -127,7 +135,7 @@ class Remote
         $tokenCookieName = $cookiePrefix . 't';
 
         $cookies = [
-            $tokenCookieName => 'b725529138d5e271d881d331c24c81f8' // todo
+            $tokenCookieName => 'c4ce271b2c269dbdb11a6658213ea81e' // todo
         ];
 
         $cookieJar = \GuzzleHttp\Cookie\CookieJar::fromArray($cookies, $this->host);
